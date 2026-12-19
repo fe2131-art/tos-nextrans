@@ -1,0 +1,72 @@
+# ============================================================
+# nextrans 0.1.0 for TOS 7 (#949)
+# - Upstream: https://github.com/derkezorm/nextrans (tag v0.1.0,
+#   commit 8155457aa275930c3c8dfae4a635a32e028c20f5, 2026-12-14).
+# - Image: derkezorm/nextrans:0.1.0 on Docker Hub. Measured via the
+#   Hub API on 2026-12-19: 0.1.0, 0.1 and latest all point to the
+#   same manifest index sha256:ae98d11c81c535a9fd855be589a360ca
+#   aa7aa1dad0160d36e4d3991d3f765c4f (amd64 image digest
+#   sha256:19d2a1c2ecb8725a9d7ddbfce2021e4c55adc05676a78f97300f
+#  67fde32d53c0, arm64 sha256:00ec5e088430aa1e6dead08e9cebf074
+#   cd3e947fa7edfc8025c7b803e87d3aeb; pushed 2026-12-14). The
+#   version tag 0.1.0 is pinned; latest is prohibited by the
+#   submission rules.
+# - License: AGPL-3.0 (upstream LICENSE). Single container, one
+#   published port: web UI and API on 8000 inside, 19564 on the NAS.
+# - Data: everything is written under /data (nextrans.db + WAL,
+#   files/, logs/, backups/, locales/, secret.key), so ONE bind
+#   mount of the TOS appdata folder covers all persistent data.
+#   Upstream compose mounts ./data:/data the same way.
+# - Non-root: the upstream image has no USER (it starts as root and
+#   the entrypoint drops to uid 1000 with gosu), but docker/
+#   entrypoint.sh:49-52 has the official branch: when id -u != 0 it
+#   skips all root-only steps and execs the command. This package
+#   sets user: "1000:1000"; PUID/PGID stay 1000 because they are
+#   validated (numeric, non-zero) before that branch.
+# - Auth: first account needs a setup code; no default password.
+#   See packaging-notes.md for the setup-code / F10 plan.
+# - TZ is intentionally NOT set: see packaging-notes.md (container
+#   defaults to UTC; hard-coding a zone would be wrong for most
+#   users and the host TZ cannot be interpolated without a dollar sign).
+# - No secrets in this file on purpose (NEXTRANS_SETUP_TOKEN etc.
+#   must never be baked into the package).
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: derkezorm/nextrans:0.1.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # PUID/PGID must stay numeric and non-zero: the entrypoint validates
+    # them before the non-root branch even though it does not use them
+    # when already running as uid 1000 (docker/entrypoint.sh:10-26).
+    environment:
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__:/data
+    ports:
+      - "19564:8000"
+    user: "1000:1000"
+    # Healthcheck: the image already ships its own HEALTHCHECK
+    # (Dockerfile:87-88: curl -fsS on http://127.0.0.1:8000/api/health,
+    # interval 30s, timeout 5s, start-period 20s, retries 3; the app
+    # answers GET /api/health with 200, backend/app/routers/health.py:
+    # 26-29). The same probe is repeated here because the TOS verify
+    # gate (tos_pipeline.py _check_review) requires a healthcheck key in
+    # the compose unless healthcheck_exemption is declared, and no
+    # exemption applies: the image has curl and a real HTTP probe. Keep
+    # both copies identical: fixed port 8000 (NEXTRANS_PORT is not set)
+    # and no shell variable expansion (TOS rule: no bare dollar).
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 19564
+    protocol: http
